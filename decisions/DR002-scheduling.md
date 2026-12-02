@@ -19,5 +19,11 @@
   Affinity and guest priorities do not prevent host-level VM pauses.
 - Alternatives considered: SCHED_OTHER (fair scheduling rather than fixed
   real-time priorities); placing every thread on one CPU (more contention).
-- Validation: Inspect every thread with `chrt -p` while the program runs.
-  Compare FIFO with SCHED_OTHER using the same workload and configuration.
+- Validation:
+  - Verified all five application threads using `chrt -p`.
+  - Confirmed the baseline threads used SCHED_FIFO with their intended priorities.
+  - Executed a 60-second SCHED_FIFO baseline experiment and a 60-second SCHED_OTHER comparison experiment.
+  - SCHED_FIFO achieved a mean reaction latency of 266.226 µs, compared with 312.804 µs for SCHED_OTHER.
+  - SCHED_FIFO achieved a p99 latency of 658.307 µs, compared with 927.895 µs for SCHED_OTHER.
+  - Both experiments recorded zero generator queue drops and zero detection/handler queue drops.
+  - The results support the decision to use fixed-priority SCHED_FIFO scheduling for the baseline configurati    on.
