@@ -52,12 +52,21 @@ typedef enum {
     POLICY_OTHER
 } scheduling_policy_t;
 
+typedef enum {
+    MODE_SIMULATED,
+    MODE_GPIO
+} event_mode_t;
+
 typedef struct {
     unsigned duration_seconds;
     uint64_t seed;
     scheduling_policy_t policy;
+    event_mode_t mode;
     int cpu_generator;
     int cpu_processing;
+    char gpio_chip[128];
+    unsigned gpio_input;
+    unsigned gpio_output;
 } configuration_t;
 
 extern configuration_t config;
