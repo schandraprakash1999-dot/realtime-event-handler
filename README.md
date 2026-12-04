@@ -203,7 +203,7 @@ pure ISR execution time.
 ## 12. Fresh-clone checklist
 
 ```sh
-git clone <your-repository-url>
+git clone https://github.com/schandraprakash1999-dot/realtime-event-handler.git
 cd realtime-event-handler
 make
 sudo ./event_handler --duration 60 --seed 123456789 --policy fifo

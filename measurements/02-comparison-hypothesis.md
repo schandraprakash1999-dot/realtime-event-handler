@@ -1,6 +1,6 @@
 # Measurement 2: SCHED_OTHER comparison
 
-## Hypothesis (commit this file before running the experiment)
+## Hypothesis 
 
 H2: Under the same event workload and CPU affinity, SCHED_OTHER will have
 higher tail reaction latency (p99 and/or maximum) than the SCHED_FIFO

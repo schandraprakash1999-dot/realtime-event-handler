@@ -1,6 +1,6 @@
 # Measurement 1: FIFO baseline
 
-## Hypothesis (commit this file before running the experiment)
+## Hypothesis
 
 H1: With the PREEMPT_RT kernel and the chosen fixed priorities, the FIFO
 baseline will process the generated event stream with no queue overflow
