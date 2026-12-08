@@ -1,217 +1,239 @@
-# Deferred event handling with POSIX threads
+# Deferred Event Handling with POSIX Threads
 
-A teaching implementation of a simulated real-time event-handling pipeline.
-The program uses four POSIX threads, two SPSC ring buffers, counting
-semaphores, and a priority-inheritance mutex for shared statistics.
+A real-time event-handling project using C, POSIX threads and Linux PREEMPT_RT.
+
+The application supports two modes:
+
+- **Simulated mode:** Generates sensor events using a sine wave and deterministic noise.
+- **GPIO mode:** Receives physical GPIO input events using the libgpiod library.
+
+The project uses four worker threads, two SPSC ring buffers, counting semaphores and a priority-inheritance mutex.
 
 ## 1. Architecture
 
-1. **Generator** creates simulated sensor events every 1–10 ms. Each event
-   receives a `CLOCK_MONOTONIC` timestamp and a simulated sensor value
-   (sine wave plus deterministic noise).
-2. **Detection** waits on a counting semaphore, removes one event from the
-   generator queue, puts it into the handler queue, and signals the handler.
-   It does not print, allocate memory, or lock the statistics mutex.
-3. **Handler** waits on a counting semaphore, processes events, measures
-   event-to-handler reaction latency, and updates shared statistics under a
-   mutex.
-4. **Reporter** wakes once per second and copies the statistics under the
-   same mutex. It stores snapshots in memory; output is written after the run.
+The application consists of four threads:
 
-The two queues are single-producer/single-consumer (SPSC) queues. The generator
-is the only producer of the first queue; detection is its only consumer.
-Detection is the only producer of the second queue; handler is its only
-consumer. Queue capacity is fixed at compile time, so no thread allocates
-memory while the experiment runs.
+1. **Generator:** Creates simulated events every 1–10 ms and timestamps them.
+2. **Detection:** Receives events from the first queue and forwards them to the handler queue.
+3. **Handler:** Processes events, calculates reaction latency and updates statistics.
+4. **Reporter:** Collects statistics approximately once per second.
 
-A counting semaphore preserves the number of pending notifications. The
-queue preserves the actual event records and timestamps. The semaphore alone
-would not store event data. Queue overflow is counted separately.
+Event flow:
 
-## 2. Requirements
+```text
+Generator / GPIO Input
+        |
+        v
+   Generator Queue
+        |
+        v
+  Detection Thread
+        |
+        v
+    Handler Queue
+        |
+        v
+   Handler Thread
+        |
+        v
+ Statistics and Results
+        |
+        v
+   Reporter Thread
+```
 
-- Linux with GCC and GNU make
-- pthreads and POSIX semaphores
-- At least two available CPUs for the default affinity settings
-- For `SCHED_FIFO`, permission to use real-time scheduling (usually root or
-  `CAP_SYS_NICE`)
-- For the intended real-time experiment, a PREEMPT_RT kernel
+Counting semaphores notify threads when events are available. Ring buffers store event data. A mutex protects shared statistics.
 
-## 3. Check the kernel and CPUs
+## 2. Raspberry Pi 5 Environment
 
-```sh
-uname -a
-uname -v
+- Hardware: Raspberry Pi 5
+- OS: Raspberry Pi OS / Debian 13 (Trixie)
+- Architecture: ARM64
+- Kernel: `6.18.65+rpt-rpi-v8-rt`
+- Compiler: GCC 14.2.0
+- GPIO library: libgpiod 2.2.1
+- CPU cores: 4
+
+Check the system:
+
+```bash
+uname -r
 nproc
 ```
 
-The kernel version string should contain `PREEMPT_RT` for the intended
-PREEMPT_RT experiment. If it does not, install and boot a suitable RT kernel
-for your distribution. On Debian, the package is commonly named
-`linux-image-rt-amd64`.
+## 3. Clone the Repository
 
-Give the VM at least two virtual CPUs. Record the VM configuration and host
-configuration in every measurement sheet. Keep the host quiet during runs.
+Clone the Raspberry Pi real-time branch:
 
-## 4. Build
+```bash
+cd ~
+git clone -b raspberry-pi-rt https://github.com/schandraprakash1999-dot/realtime-event-handler.git
+```
 
-```sh
+Enter the project directory:
+
+```bash
+cd realtime-event-handler
+```
+
+Check the current branch:
+
+```bash
+git branch
+git status
+```
+
+The active branch should be:
+
+```text
+* raspberry-pi-rt
+```
+
+To update the project later:
+
+```bash
+git pull origin raspberry-pi-rt
+```
+
+## 4. Install Dependencies and Build
+
+Install required packages:
+
+```bash
 sudo apt update
-sudo apt install build-essential make
+sudo apt install build-essential git make pkg-config gpiod libgpiod-dev
+```
+
+Build the application:
+
+```bash
 make clean
 make
 ```
 
-## 5. Run the baseline
+## 5. Simulated Mode
 
-The assignment requires runs of at least 60 seconds. The default is 60 seconds.
+Run the 60-second FIFO baseline:
 
-```sh
-sudo ./event_handler --duration 60 --seed 123456789 --policy fifo \
+```bash
+sudo ./event_handler --mode simulated --duration 60 \
+  --seed 123456789 --policy fifo \
   --cpu-generator 1 --cpu-processing 0
 ```
 
-The FIFO priorities are:
-- detection: 80
-- generator: 70
-- handler: 60
-- reporter: 10
-- main: 1
+Run the SCHED_OTHER comparison:
 
-The program prints the configuration before starting and writes `results.csv`
-and `snapshots.csv` after all worker threads have stopped. The PRNG seed is
-printed so that the simulated sequence can be reproduced.
-
-If your VM's available CPU IDs are not 0 and 1, change the CPU arguments.
-Check the allowed CPU list with `lscpu` or `taskset -pc $$`.
-
-## 6. Verify thread scheduling while the program runs
-
-In terminal 1:
-
-```sh
-sudo ./event_handler --duration 60 --policy fifo
+```bash
+sudo ./event_handler --mode simulated --duration 60 \
+  --seed 123456789 --policy other \
+  --cpu-generator 1 --cpu-processing 0
 ```
 
-In terminal 2, find the process and inspect its threads:
+FIFO thread priorities:
 
-```sh
-pgrep -a event_handler
+| Thread | Priority |
+|---|---:|
+| Detection | 80 |
+| Generator | 70 |
+| Handler | 60 |
+| Reporter | 10 |
+| Main | 1 |
+
+Verify scheduling while the program runs:
+
+```bash
 ps -T -p <PID> -o pid,tid,cls,rtprio,pri,psr,comm
 chrt -p <TID>
 ```
 
-Repeat `chrt -p` for the thread IDs. For FIFO threads it should report
-`SCHED_FIFO` and the configured priority. The reporter and generator share
-CPU 1; detection and handler share CPU 0. Thread names may be shown as the
-process name because this teaching version does not set Linux thread names.
+## 6. Raspberry Pi GPIO Mode
 
-If thread creation fails with `Operation not permitted`, run with `sudo` or
-grant the executable the required real-time scheduling capability. Do not
-silently report a FIFO run if the threads are actually `SCHED_OTHER`.
+GPIO configuration:
 
-## 7. Comparison run
+- Input: GPIO17
+- Output: GPIO27
+- Chip: `/dev/gpiochip0`
 
-The supplied comparison changes only the scheduling policy:
+Run:
 
-```sh
-sudo ./event_handler --duration 60 --seed 123456789 --policy other \
-  --cpu-generator 1 --cpu-processing 0
+```bash
+sudo ./event_handler --mode gpio --duration 60 --policy fifo \
+  --cpu-generator 1 --cpu-processing 0 \
+  --gpio-chip /dev/gpiochip0 \
+  --gpio-input 17 --gpio-output 27
 ```
 
-This run uses `SCHED_OTHER` for all application threads. Use the same VM,
-CPU affinity, seed, duration, and workload as the FIFO baseline. Record the
-actual policy using `chrt -p`. This is a comparison condition, not the
-required FIFO baseline.
+GPIO input events are passed through the same detection and handler pipeline.
 
-For stronger experimental practice, repeat each condition several times
-(e.g. five runs), alternating the order where practical. The assignment's
-minimum is one 60-second run per measurement, but repeated runs make the
-conclusion more credible.
+Use 3.3 V logic and a common ground. Never apply 5 V directly to a Raspberry Pi GPIO input.
 
-## 8. Output files
+## 7. Output and Measurements
 
-### `results.csv`
-One row per handled event:
-- `sequence`: generator sequence number
-- `event_timestamp_ns`: event creation time on `CLOCK_MONOTONIC`
-- `reaction_latency_ns`: time from event creation to handler processing
-- `sensor_value`: simulated sensor reading
+The application creates two CSV files:
 
-### `snapshots.csv`
-A consistent statistics snapshot approximately once per second:
-- elapsed seconds
-- cumulative handled events
-- cumulative generator and detection queue drops
-- cumulative mean, minimum, and maximum reaction latency
+- `results.csv`: Event sequence, timestamp, reaction latency and sensor value.
+- `snapshots.csv`: Periodic statistics, handled events and queue drops.
 
-The final summary is printed by the main thread after the experiment. No
-worker thread performs terminal or file output.
+Reaction latency:
 
-## 9. Metrics and interpretation
+```text
+Reaction latency = Handler start time - Event timestamp
+```
 
-- **Reaction latency** = handler start timestamp − event creation timestamp.
-- **Lost events** = generator queue drops + detection-to-handler queue drops.
-- **Mean latency** = sum of reaction latencies / number of handled events.
-- **Maximum latency** is particularly useful for identifying scheduling
-  delays and VM/host interference.
+Important metrics:
 
-A zero drop count does not prove that the system can never lose events; it
-only describes this run and this workload. A virtual machine can be paused
-or delayed by its host, so distinguish guest scheduling effects from host
-interference.
+- Mean latency
+- Median latency
+- p95 and p99 latency
+- Maximum latency
+- Handled events
+- Queue drops
 
-## 10. Measurement protocol
+Save measurement files separately:
 
-Before collecting data:
-1. Commit the hypotheses in `measurements/` to version control.
-2. Record the Git commit hash of that hypothesis-only commit.
-3. Record kernel version, PREEMPT_RT status, VM vCPU count, RAM, CPU model,
-   host load/conditions, compiler version, command, seed and duration.
-4. Run each condition for at least 60 seconds.
-5. Save output CSV files under unique names; do not overwrite earlier runs.
-6. Analyze mean, median, 95th percentile, 99th percentile, maximum latency,
-   handled count, and drops. The raw per-event values are in `results.csv`.
-
-Example archiving:
-
-```sh
+```bash
 mkdir -p measurements/data
 cp results.csv measurements/data/fifo-results.csv
 cp snapshots.csv measurements/data/fifo-snapshots.csv
 ```
 
-For the comparison, use `other-results.csv` and `other-snapshots.csv`.
+Use different filenames for SCHED_OTHER and Raspberry Pi measurements.
 
-## 11. Limitations to discuss
+## 8. Design Decisions
 
-This is a simulation, not a hardware interrupt driver. The generator thread
-represents the source of events. The detection thread represents the short
-interrupt/deferred-work boundary. A real hardware ISR must not use a normal
-pthread mutex. On FreeRTOS and Zephyr, mutexes are not valid in interrupt
-context; the ISR should notify a task using an RTOS-supported ISR-safe
-primitive, and the task should own the mutex-protected statistics.
+- Counting semaphores notify consumers.
+- Fixed-capacity SPSC ring buffers store event records.
+- A priority-inheritance mutex protects shared statistics.
+- Detection avoids locking the statistics mutex.
+- `SCHED_FIFO` provides fixed-priority real-time scheduling.
 
-The ring buffers use a fixed capacity and SPSC ownership. If the design is
-changed to multiple producers or consumers, this queue implementation is no
-longer sufficient without additional synchronization.
+## 9. Limitations
 
-The code's event-to-handler latency includes generator-to-detection queueing,
-detection scheduling, handler queueing, and handler scheduling. It is not
-pure ISR execution time.
+This project is a teaching implementation of deferred event handling, not a complete hardware interrupt driver.
 
-## 12. Fresh-clone checklist
+Simulated-mode measurements are software-generated event measurements. GPIO mode uses physical input events, but event-to-handler latency is not the same as electrical input-to-output latency measured using an oscilloscope or logic analyzer.
 
-```sh
-git clone https://github.com/schandraprakash1999-dot/realtime-event-handler.git
-cd realtime-event-handler
-make
-sudo ./event_handler --duration 60 --seed 123456789 --policy fifo
+PREEMPT_RT and SCHED_FIFO can improve responsiveness but do not guarantee a specific worst-case latency.
+
+## 10. Project Structure
+
+```text
+realtime-event-handler/
+├── include/
+├── src/
+│   ├── main.c
+│   ├── queues.c
+│   ├── threads.c
+│   ├── output.c
+│   └── gpio.c
+├── decisions/
+├── measurements/
+├── Makefile
+└── README.md
 ```
 
-Then verify:
-- the kernel is PREEMPT_RT;
-- the VM has at least two vCPUs;
-- all threads use the expected scheduling policy and priority;
-- the two output CSV files are created;
-- the README and measurement records match the actual code and runs.
+## 11. Conclusion
+
+This project demonstrates deferred event handling using POSIX threads, synchronization mechanisms and real-time scheduling on Raspberry Pi 5.
+
+It compares SCHED_FIFO and SCHED_OTHER scheduling and supports both simulated events and physical GPIO input.
