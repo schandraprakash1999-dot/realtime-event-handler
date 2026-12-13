@@ -19,8 +19,6 @@ H1: With the Raspberry Pi 5 running a PREEMPT_RT kernel and the chosen fixed pri
 
 ## Results (Raspberry Pi 5 SCHED_FIFO Baseline)
 
-- **Hypothesis commit hash:** Not recorded for this Raspberry Pi measurement.
-- **Run date/time:** Exact experiment start time not recorded.
 - **Hardware:** Raspberry Pi 5.
 - **Operating system:** Raspberry Pi OS / Debian GNU/Linux 13 (Trixie).
 - **Kernel / PREEMPT_RT:** `6.18.65+rpt-rpi-v8-rt`.

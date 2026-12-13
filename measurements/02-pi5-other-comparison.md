@@ -22,8 +22,6 @@ Keep duration, seed, CPU affinity, queue capacity, Raspberry Pi hardware, kernel
 
 ## Results (Raspberry Pi 5 SCHED_OTHER Comparison)
 
-- **Hypothesis commit hash:** Not recorded for this Raspberry Pi measurement.
-- **Run date/time:** Exact experiment start time not recorded.
 - **Hardware:** Raspberry Pi 5.
 - **Operating system:** Raspberry Pi OS / Debian GNU/Linux 13 (Trixie).
 - **Kernel / PREEMPT_RT:** `6.18.65+rpt-rpi-v8-rt`.

@@ -162,6 +162,13 @@ sudo ./event_handler --mode gpio --duration 60 --policy fifo \
   --gpio-chip /dev/gpiochip0 \
   --gpio-input 17 --gpio-output 27
 ```
+For Other Policy
+```bash
+sudo ./event_handler --mode gpio --duration 60 --policy other \
+  --cpu-generator 1 --cpu-processing 0 \
+  --gpio-chip /dev/gpiochip0 \
+  --gpio-input 17 --gpio-output 27
+```
 
 GPIO input events are passed through the same detection and handler pipeline.
 
