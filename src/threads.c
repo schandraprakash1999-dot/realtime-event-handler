@@ -82,6 +82,7 @@ void *thread_start(void *(*function)(void *), int priority, int cpu,
  */
 void *generator_thread(void *unused)
 {
+    pthread_setname_np(pthread_self(), "Generator");
     (void)unused;
 
     uint32_t rng = (uint32_t)(config.seed ? config.seed : 1u);
@@ -169,6 +170,7 @@ void *generator_thread(void *unused)
 /* Short detection stage: forward events to the deferred handler. */
 void *detection_thread(void *unused)
 {
+     pthread_setname_np(pthread_self(), "Detection");
     (void)unused;
 
     for (;;) {
@@ -202,6 +204,7 @@ void *detection_thread(void *unused)
  */
 void *handler_thread(void *unused)
 {
+     pthread_setname_np(pthread_self(), "Handler");
     (void)unused;
 
     for (;;) {
@@ -263,6 +266,7 @@ void *handler_thread(void *unused)
 /* Periodic statistics reporter. */
 void *reporter_thread(void *unused)
 {
+     pthread_setname_np(pthread_self(), "Repoter");
     (void)unused;
 
     uint64_t next = monotonic_ns() + 1000000000ull;

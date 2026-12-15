@@ -216,7 +216,7 @@ int main(int argc, char **argv)
 
     if (!thread_start(reporter_thread, 10, config.cpu_generator,
                       &reporter, "reporter") ||
-        !thread_start(handler_thread, 60, config.cpu_processing,
+        !thread_start(handler_thread, 60, 2,
                       &handler, "handler") ||
         !thread_start(detection_thread, 80, config.cpu_processing,
                       &detection, "detection") ||
