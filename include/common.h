@@ -9,7 +9,7 @@
 #include <stdbool.h>
 
 #define QUEUE_CAPACITY 65536u
-#define MAX_RESULTS 1000000u
+#define MAX_RESULTS 25000000u
 #define MAX_SNAPSHOTS 256u
 
 typedef struct {
@@ -52,12 +52,23 @@ typedef enum {
     POLICY_OTHER
 } scheduling_policy_t;
 
+typedef enum {
+    MODE_SIMULATED,
+    MODE_GPIO
+} event_mode_t;
+
 typedef struct {
     unsigned duration_seconds;
     uint64_t seed;
     scheduling_policy_t policy;
+    event_mode_t mode;
     int cpu_generator;
     int cpu_processing;
+    int cpu_handler;
+    uint64_t interval_us;
+    char gpio_chip[128];
+    unsigned gpio_input;
+    unsigned gpio_output;
 } configuration_t;
 
 extern configuration_t config;
