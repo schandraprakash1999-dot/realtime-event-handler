@@ -1,4 +1,4 @@
-# Measurement 04 — Raspberry Pi 5 progressive load testing
+# Measurement 05 — Raspberry Pi 5 progressive load testing
 
 ## Objective and hypotheses
 

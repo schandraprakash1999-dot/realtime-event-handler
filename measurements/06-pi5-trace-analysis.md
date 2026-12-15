@@ -1,4 +1,4 @@
-# Measurement 05 — Near-limit kernel trace analysis
+# Measurement 06 — Near-limit kernel trace analysis
 
 ## Objective
 

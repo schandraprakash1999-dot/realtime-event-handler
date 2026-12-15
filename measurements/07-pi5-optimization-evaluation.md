@@ -1,4 +1,4 @@
-# Measurement 06 — Reporter affinity optimization evaluation
+# Measurement 07 — Reporter affinity optimization evaluation
 
 ## Objective and hypothesis
 
