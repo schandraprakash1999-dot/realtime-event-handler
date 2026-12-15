@@ -45,7 +45,55 @@ void write_results(void) {
 
     double mean_us = final.handled
         ? (double)(final.latency_sum_ns / final.handled) / 1000.0 : 0.0;
+uint64_t gen_drops = atomic_load(&dropped_generator);
+uint64_t det_drops = atomic_load(&dropped_detection);
+
+uint64_t total_drops = gen_drops + det_drops;
+uint64_t generated = final.handled + total_drops;
+uint64_t unrecorded = final.handled - result_count;
+
+double event_rate =
+    (double)generated / config.duration_seconds;
+
+double loss_percent = generated
+    ? 100.0 * (double)total_drops / generated
+    : 0.0;
+
+double target_rate = config.interval_us
+    ? 1000000.0 / config.interval_us
+    : 0.0;
     printf("\nFinal summary\n");
+printf("Generated events:      %llu\n",
+       (unsigned long long)generated);
+
+printf("Recorded events:       %llu\n",
+       (unsigned long long)result_count);
+
+printf("Total lost events:     %llu\n",
+       (unsigned long long)total_drops);
+
+printf("Event loss rate:       %.6f %%\n",
+       loss_percent);
+
+printf("Actual event rate:     %.3f events/s\n",
+       event_rate);
+
+printf("Unrecorded results:    %llu\n",
+       (unsigned long long)unrecorded);
+
+if (config.mode == MODE_SIMULATED &&
+    config.interval_us > 0) {
+
+    printf("Target event rate:     %.3f events/s\n",
+           target_rate);
+
+    printf("Target rate achieved:  %.3f %%\n",
+           100.0 * event_rate / target_rate);
+}
+
+if (unrecorded > 0) {
+    printf("WARNING: Result buffer exhausted.\n");
+}
     printf("Handled events:       %llu\n", (unsigned long long)final.handled);
     printf("Generator queue drops:%llu\n", (unsigned long long)atomic_load(&dropped_generator));
     printf("Handler queue drops:  %llu\n", (unsigned long long)atomic_load(&dropped_detection));
