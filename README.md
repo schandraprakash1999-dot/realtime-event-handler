@@ -1,102 +1,92 @@
-# Real-Time Event Handling with Deferred Processing
+# Real-Time Event Handler
 
-A C11/POSIX threads implementation of a real-time event-processing pipeline, evaluated on an Ubuntu virtual machine and a Raspberry Pi 5 running PREEMPT_RT Linux.
+Deferred event processing in C11 using POSIX threads, bounded queues and Linux real-time scheduling.
 
-## 1. Objectives
+The project was developed on an Ubuntu virtual machine and extended to a Raspberry Pi 5 running PREEMPT_RT. It supports simulated sensor events and physical GPIO button-to-LED reactions. The evaluation compares scheduling policies, identifies the system's load limit and investigates latency using kernel traces.
 
-- Detect events with minimal work and defer processing to a dedicated Handler.
-- Evaluate reaction latency, queue losses and sustainable event rate.
-- Compare SCHED_FIFO and SCHED_OTHER scheduling.
-- Support simulated sensor events and physical GPIO events.
-- Identify the system limit using progressive load tests and kernel traces.
-- Evaluate trace-based CPU affinity improvements.
-
-## 2. Architecture
+## 1. Architecture
 
 ```mermaid
 flowchart TD
-    A[Simulated sensor or GPIO input] --> G[Generator]
-    G --> Q1[SPSC generator queue]
+    A[Simulated sensor or GPIO17 button] --> G[Generator]
+    G -->|Counting semaphore| Q1[SPSC generator queue]
     Q1 --> D[Detection]
-    D --> Q2[SPSC handler queue]
+    D -->|Counting semaphore| Q2[SPSC handler queue]
     Q2 --> H[Handler]
-    H --> O[GPIO output in GPIO mode]
-    H --> S[Shared statistics]
+    H --> O[GPIO27 LED in GPIO mode]
+    H --> S[Shared statistics mutex]
     S --> R[Reporter]
-    H --> B[Preallocated results buffer]
-    R --> C[Snapshot buffer]
+    H --> B[Results buffer]
+    R --> P[Snapshot buffer]
     B --> F[CSV output after run]
-    C --> F
+    P --> F
 ```
 
-| Thread | Responsibility | FIFO priority | Original CPU |
+| Thread | Responsibility | SCHED_FIFO priority | Original CPU |
 |---|---|---:|---:|
-| Generator | Generate simulated events or receive GPIO edges | 70 | 1 |
-| Detection | Forward events to Handler with minimal work | 80 | 0 |
-| Handler | React, record latency and update statistics | 60 | 0 |
-| Reporter | Copy statistics approximately once per second | 10 | 1 |
-| Main | Initialize, coordinate shutdown and write results | 1 | Not fixed in this table |
+| Generator | Generate simulated events or receive GPIO falling edges | 70 | 1 |
+| Detection | Forward events from the generator queue to the handler queue | 80 | 0 |
+| Handler | Process events, react, record latency and update statistics | 60 | 0 |
+| Reporter | Copy statistics into a snapshot approximately once per second | 10 | 1 |
+| Main | Initialize threads, coordinate shutdown and write CSV files | 1 | Not explicitly pinned |
 
-Two fixed-capacity single-producer/single-consumer (SPSC) ring buffers carry event records. Counting semaphores notify consumers of pending work. A mutex configured to request `PTHREAD_PRIO_INHERIT` protects shared statistics. Detection does not acquire this mutex.
+- **DR001:** Fixed-capacity SPSC ring buffers and counting semaphores preserve pending event notifications; a mutex requesting priority inheritance protects shared statistics.
+- **DR002:** Fixed real-time priorities and CPU affinity separate event production from processing.
+- Detection avoids the statistics mutex. Normal event processing uses preallocated buffers rather than dynamic allocation or console output.
+- Queue overflow is counted explicitly. Priority inheritance mitigates priority inversion but cannot eliminate all blocking.
+- Simulated sensor values use a 0.5 Hz sine wave with pseudo-random noise. The original random delay is 1–10 ms; fixed-interval load generation uses absolute monotonic-clock sleeps.
+- GPIO mode uses libgpiod blocking edge waits with a 100 ms timeout for shutdown checks. Periodic Generator wakeups do not necessarily represent button presses.
 
-Normal simulated events arrive at random intervals of 1–10 ms. Sensor values use a sine wave plus deterministic pseudo-random noise, with a thread-local PRNG and logged seed. Fixed-interval load tests use absolute `CLOCK_MONOTONIC` sleeps. Results and snapshots are buffered in memory and written after the run. GPIO error paths may still perform diagnostic I/O; strict real-time error handling remains an improvement opportunity.
+## 2. Test environments
 
-## 3. Platforms and dependencies
+| Property | Ubuntu VM | Raspberry Pi 5 |
+|---|---|---|
+| CPU cores | 2 virtual CPUs | 4 |
+| OS | Ubuntu Linux | Debian 13 / Raspberry Pi OS |
+| Kernel | PREEMPT_RT | 6.18.65+rpt-rpi-v8-rt |
+| Compiler | GCC 15.2.0 | GCC 14.2.0 |
+| Event source | Simulated | Simulated or GPIO |
+| GPIO library | Not needed for original simulated revision | libgpiod 2.2.1 |
 
-| Platform | Environment |
-|---|---|
-| VM | Ubuntu Linux, PREEMPT_RT, 2 virtual CPUs |
-| Hardware | Raspberry Pi 5, 4 CPU cores, Debian 13 / Raspberry Pi OS |
-| Pi kernel | `6.18.65+rpt-rpi-v8-rt` |
-| Language | C11, POSIX threads |
-| GPIO | libgpiod 2.2.1 (v2 API) |
-| Analysis | Python 3, trace-cmd, KernelShark |
+The current Pi load-testing branch uses the libgpiod v2 API. Its latest experimental configuration hardcodes Reporter to CPU 3 in `src/main.c`; use a four-core system or restore Reporter to `config.cpu_generator` for the two-core VM. The older VM revision does not necessarily support newer command-line options.
 
-On the Raspberry Pi:
+## 3. Build and setup
+
+On Raspberry Pi OS:
 
 ```bash
 sudo apt update
 sudo apt install build-essential git make pkg-config gpiod libgpiod-dev python3 trace-cmd
-uname -a
+uname -r
 nproc
 pkg-config --modversion libgpiod
 gpiodetect
 ```
 
-KernelShark can be installed on a graphical Linux workstation with `sudo apt install kernelshark` where available.
-
-## 4. Build and portability
+From the project directory:
 
 ```bash
 make clean
 make
+./event_handler --help
 ```
 
-**Current load-testing branch:** DR004 temporarily hardcodes Reporter affinity to CPU 3 in `src/main.c`. This requires CPU 3 to be available. For a two-core VM, restore the Reporter affinity argument to `config.cpu_generator` before building and pass `--cpu-handler 0`. A configurable Reporter affinity is recommended for future work.
+Save any existing `results.csv` and `snapshots.csv` before rebuilding or starting another experiment, because these files can be overwritten or removed by the build.
 
-`make clean` removes the current CSV outputs. Preserve measurement files before rebuilding. High-load tests use a result capacity of 25 million records and require substantial RAM and disk space.
+## 4. Physical GPIO experiment
 
-## 5. Running the application
-
-### Simulated FIFO baseline
-
-```bash
-sudo ./event_handler --mode simulated --duration 60 --seed 123456789 \
-  --policy fifo --cpu-generator 1 --cpu-processing 0 --cpu-handler 0 \
-  --interval-us 0
-```
-
-Use `--policy other` for the SCHED_OTHER comparison. These commands use the current load-testing interface; earlier VM revisions may not support all options.
-
-### GPIO hardware mode
-
-| Component | Connection |
+| Connection | Configuration |
 |---|---|
-| Push button | GPIO17 (physical pin 11) to GND; internal pull-up |
-| LED | GPIO27 (physical pin 13) through a 220–330 ohm series resistor to GND |
-| Ground | Common ground, e.g. physical pin 6 |
+| GPIO chip | /dev/gpiochip0 (verify on your system) |
+| Input | GPIO17 (physical pin 11), push button to GND |
+| Input bias | Internal pull-up |
+| Edge | Falling |
+| Output | GPIO27 (physical pin 13), LED through a suitable series resistor |
+| Clock | CLOCK_MONOTONIC |
 
-Use 3.3 V GPIO levels only. Power down before changing wiring. The input detects falling edges; the Handler toggles the output. The digital sensor value is represented by 1.0, not an analog reading.
+Use the board's 3.3 V GPIO levels and disconnect power before wiring. Check the GPIO line assignments with `gpioinfo`.
+
+### GPIO SCHED_FIFO
 
 ```bash
 sudo ./event_handler --mode gpio --duration 60 --seed 123456789 \
@@ -104,66 +94,120 @@ sudo ./event_handler --mode gpio --duration 60 --seed 123456789 \
   --gpio-chip /dev/gpiochip0 --gpio-input 17 --gpio-output 27
 ```
 
-Check GPIO chip and line assignments with `gpiodetect` and `gpioinfo` before running.
+### GPIO SCHED_OTHER
 
-### Fixed-rate load testing
+```bash
+sudo ./event_handler --mode gpio --duration 60 --seed 123456789 \
+  --policy other --cpu-generator 1 --cpu-processing 0 --cpu-handler 0 \
+  --gpio-chip /dev/gpiochip0 --gpio-input 17 --gpio-output 27
+```
+
+Press the button during the run. The Handler toggles the LED in response to received edges. The recorded GPIO sensor value of 1.0 is a digital event marker, not an analog measurement.
+
+These commands use the current load-testing interface. To reproduce the historical GPIO baselines, restore Reporter affinity to CPU 1 as described in Section 6. To reproduce DR003, use `--cpu-handler 2` with Reporter still on CPU 1.
+
+## 5. Simulated mode and controlled load
+
+### Original random intervals
 
 ```bash
 sudo ./event_handler --mode simulated --duration 60 --seed 123456789 \
   --policy fifo --cpu-generator 1 --cpu-processing 0 --cpu-handler 0 \
-  --interval-us 4
+  --interval-us 0
 ```
 
-The target rate is 1,000,000 divided by interval in microseconds. An interval of zero selects the original random 1–10 ms mode. The 4 us interval requests 250,000 events/s. To reproduce the original load baseline, restore Reporter to CPU 1; to reproduce DR004, use Reporter CPU 3. Keep all other conditions unchanged.
+Use `--policy other` for the normal scheduling comparison.
 
-## 6. Output and metrics
+### Fixed interval (200,000 events/s)
 
-- `results.csv`: sequence, event timestamp, reaction latency in nanoseconds and sensor value.
-- `snapshots.csv`: periodic elapsed time, handled count, queue drops and latency statistics.
-- Final summary: generated/handled/recorded counts, losses, unrecorded results, actual rate and latency.
+```bash
+sudo ./event_handler --mode simulated --duration 60 --seed 123456789 \
+  --policy fifo --cpu-generator 1 --cpu-processing 0 --cpu-handler 0 \
+  --interval-us 5
+```
+
+The nominal rate is 1,000,000 divided by the interval in microseconds. An interval of 4 µs requests 250,000 events/s.
+
+## 6. CPU configurations and reproducibility
+
+| Configuration | Generator | Detection | Handler | Reporter |
+|---|---:|---:|---:|---:|
+| Original baseline / VM | 1 | 0 | 0 | 1 |
+| DR003 — GPIO Handler optimization | 1 | 0 | 2 | 1 |
+| DR004 — simulated load optimization | 1 | 0 | 0 | 3 |
+
+DR003 and DR004 were evaluated separately. DR004 does not combine the two optimizations.
+
+The Handler affinity is configurable through `--cpu-handler`. The Reporter affinity is currently selected in `src/main.c`:
+
+```c
+/* Original baseline */
+thread_start(reporter_thread, 10, config.cpu_generator, ...);
+
+/* DR004 experimental change */
+thread_start(reporter_thread, 10, 3, ...);
+```
+
+The snippets show the relevant argument only; retain the remaining parameters in the real source. Restore the original Reporter argument and rebuild for baseline measurements, then change only that argument for the DR004 comparison. There is no implemented `--cpu-reporter` option in the supplied code. CPU 3 is not isolated from system tasks.
+
+While the application is running, verify the task model in another terminal:
+
+```bash
+ps -T -p "$(pgrep -n -x event_handler)" -o pid,tid,cls,rtprio,psr,comm
+```
+
+## 7. Measurement methodology
+
+- `results.csv`: event sequence, monotonic timestamp, reaction latency in nanoseconds and sensor value.
+- `snapshots.csv`: elapsed time, handled count, queue drops and periodic latency statistics.
+- Final summary: generated/handled/recorded events, losses, target-rate achievement and unrecorded results.
 
 ```bash
 python3 calculate_latency.py results.csv
 ```
 
-Simulated latency is measured from actual generation to the Handler reaction timestamp. GPIO latency is measured from the kernel edge-event timestamp to the timestamp after the GPIO output operation. It is not a direct electrical input-to-output measurement. An oscilloscope or logic analyzer is needed for that measurement.
+Simulated latency starts when the Generator actually creates an event. GPIO latency starts at the kernel GPIO edge timestamp and ends at the software timestamp after the output operation. Electrical input-to-output delay is a separate measurement using external instrumentation.
 
-Generation counts are inferred from handled events plus queue drops after draining. Rates use configured duration. Scheduled release lateness is not included in reaction latency. Result-buffer exhaustion is reported separately from event loss.
+Generation counts are inferred from handled events plus both queue drop counts after draining. Event rate uses configured duration. The result buffer was increased from 7 million to 25 million records during extended load testing; the queue capacity remained 65,536 array entries. The ring-buffer implementation reserves one empty slot. Large CSVs require substantial storage and RAM for analysis.
 
-## 7. Baseline evaluation
+## 8. Baseline performance
 
-All latency values below are in microseconds. These are historical measurements from their respective configurations, not results from one identical current binary.
+Historical recorded runs, with latency in microseconds.
 
-| Experiment | Recorded/handled events | Mean | P95 | P99 | Max |
-|---|---:|---:|---:|---:|---:|
-| VM FIFO | 9545 | 266.226 | 481.593 | 658.307 | 1539.184 |
-| VM OTHER | 9419 | 312.804 | 580.808 | 927.895 | 3383.063 |
-| Pi simulated FIFO | 10859 | 6.846 | 7.370 | 11.315 | 34.075 |
-| Pi GPIO FIFO | 126 | 22.570 | 31.537 | 47.769 | 64.444 |
-| Pi GPIO OTHER | 74 | 27.952 | 35.619 | 60.722 | 61.574 |
+| Experiment | Events | Mean | Median | P95 | P99 | Min | Max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| VM FIFO simulated | 9,545 | 266.226 | 248.850 | 481.593 | 658.307* | 10.841 | 1539.184 |
+| VM OTHER simulated | 9,419 | 312.804 | 287.876 | 580.808 | 927.895 | 8.293 | 3383.063 |
+| Pi FIFO simulated | 10,859 | 6.846 | 6.889 | 7.370 | 11.315 | 5.648 | 34.075 |
+| Pi OTHER simulated | 10,754 | 8.788 | 8.778 | 9.593 | 13.889 | 6.796 | 78.130 |
+| Pi GPIO FIFO | 126 | 22.570 | 23.064 | 31.537 | 47.769 | 9.130 | 64.444 |
+| Pi GPIO OTHER | 74 | 27.952 | 27.000 | 35.619 | 60.722 | 15.685 | 61.574 |
 
-These runs reported zero application queue drops. GPIO manual button counts differ, so they are not controlled throughput comparisons. VM and Pi results reflect different hardware and execution environments.
+*VM FIFO P99 is approximate. All listed baseline runs reported zero application queue drops. The GPIO event counts differ because button presses were manual. The VM, simulated Pi and physical GPIO experiments use different event paths and must not be interpreted as identical workloads.
 
-## 8. DR003 — Handler CPU affinity
+## 9. DR003 — Handler CPU affinity
 
-An earlier GPIO experiment moved Handler from CPU 0 to CPU 2, separating it from higher-priority Detection. Reporter remained on CPU 1.
+Moving Handler from CPU 0 to CPU 2 removes direct scheduling competition with Detection on CPU 0.
 
-| Metric | Original GPIO FIFO | Handler CPU 2 |
+| Metric | Baseline | Handler CPU 2 |
 |---|---:|---:|
-| Recorded events | 126 | 432 |
-| Mean reaction latency (us) | 22.570 | 19.757 |
-| P99 (us) | 47.769 | 42.598 |
-| Maximum (us) | 64.444 | 46.537 |
-| Mean traced Handler wakeup-to-run delay (us) | 3.929 | 2.183 |
-| Matched trace wakeups | 14 | 262 |
+| GPIO recorded events | 126 | 432 |
+| Mean reaction latency (µs) | 22.570 | 19.757 |
+| P99 reaction latency (µs) | 47.769 | 42.598 |
+| Max reaction latency (µs) | 64.444 | 46.537 |
+| Mean traced scheduling delay (µs) | 3.929 | 2.183 |
+| Max traced scheduling delay (µs) | 6 | 4 |
+| Matched trace samples | 14 | 262 |
 
-These preliminary results suggest a benefit, but unequal manual input counts and limited repetitions prevent strong causal conclusions. DR003 is separate from the DR004 experiment, which keeps Handler on CPU 0.
+Observed mean scheduling delay decreased by approximately 44.44%. Mean GPIO reaction latency decreased by 12.46%. These are preliminary comparisons with unequal manual input counts; optimized queue-loss data was not independently supplied for this experiment.
 
-## 9. Part 3 — Progressive load testing
+## 10. Progressive load testing — Part 3
 
-The proposed acceptance criterion is zero queue drops and at least 99% of the requested generation rate. This is an experimental criterion, not a verified assignment deadline. All runs lasted 60 seconds without tracing, using the original CPU allocation.
+All measurements below used simulated mode, SCHED_FIFO, baseline CPU affinity and 60-second untraced runs.
 
-| Target events/s | Interval (us) | Recorded | Mean (us) | P99 (us) | Max (us) | Outcome |
+Experimental acceptance criteria: zero queue overflow and at least 99% target-rate achievement. The 99% criterion was chosen for this study and is not an independently verified assignment deadline.
+
+| Target events/s | Interval (µs) | Recorded | Mean (µs) | P99 (µs) | Max (µs) | Result |
 |---:|---:|---:|---:|---:|---:|---|
 | 100 | 10000 | 6001 | 7.261 | 13.408 | 35.982 | PASS |
 | 200 | 5000 | 12001 | 6.832 | 12.148 | 35.426 | PASS |
@@ -178,17 +222,24 @@ The proposed acceptance criterion is zero queue drops and at least 99% of the re
 | 125000 | 8 | 7500001 | 3.787 | 4.648 | 64.351 | PASS |
 | 166667 | 6 | 10000002 | 3.875 | 4.019 | 63.389 | PASS |
 | 200000 | 5 | 12000001 | 3.756 | 4.130 | 64.926 | PASS |
-| 250000 | 4 | 14485565 | 4.032 | 6.371 | 139.740 | FAIL |
-| 250000 repeat | 4 | 14686582 | 3.981 | 4.296 | 254.555 | FAIL |
+| 250000 | 4 | 14485565 | 4.032 | 6.371 | 139.740 | **FAIL** |
+| 250000 repeat | 4 | 14686582 | 3.981 | 4.296 | 254.555 | **FAIL** |
 
-Highest tested passing rate: **200,000 events/s**. First tested failing rate: **250,000 events/s**. Both failing runs had zero queue drops and zero unrecorded results. Failure was a generation-rate shortfall, not queue overflow. The exact threshold and underlying throughput bottleneck remain unconfirmed.
+All runs had zero reported queue drops and zero unrecorded results.
 
-## 10. Kernel tracing and worst-case analysis
+**Highest passing tested rate:** 200,000 events/s.  
+**First reproducible failing tested rate:** 250,000 events/s (96.570% and 97.911% achieved).
+
+The failure was a generation-rate shortfall, not a queue overflow. The exact boundary and the underlying throughput bottleneck are not established.
+
+## 11. Kernel tracing and worst-case analysis
+
+Record on the Pi and open in KernelShark on a graphical Linux desktop. Use the original Reporter affinity for the baseline trace.
 
 ```bash
 mkdir -p measurements/traces/load-testing
 sudo trace-cmd record \
-  -o measurements/traces/load-testing/250000eps-sched.dat \
+  -o measurements/traces/load-testing/reproduction-baseline.dat \
   -C mono -b 131072 \
   -e sched:sched_switch -e sched:sched_wakeup \
   -- ./event_handler --mode simulated --duration 2 --seed 123456789 \
@@ -196,60 +247,91 @@ sudo trace-cmd record \
   --interval-us 4
 ```
 
-The large trace buffer requires sufficient available RAM. Preserve CSV outputs immediately and use a distinct trace filename for each configuration.
+Use a new trace filename for each experiment to preserve the original evidence. The 128 MiB per-CPU buffer requires sufficient available RAM. Save the paired CSVs immediately after recording.
 
 ```bash
-sudo trace-cmd report -i measurements/traces/load-testing/250000eps-sched.dat \
-  > measurements/traces/load-testing/250000eps-sched.txt
+sudo trace-cmd report -i measurements/traces/load-testing/reproduction-baseline.dat \
+  > measurements/traces/load-testing/reproduction-baseline.txt
 
-grep -iE 'lost|missed' measurements/traces/load-testing/250000eps-sched.txt | head
-kernelshark measurements/traces/load-testing/250000eps-sched.dat
+grep -iE 'lost|missed' measurements/traces/load-testing/reproduction-baseline.txt | head
 ```
 
-The first broad trace lost millions of trace records and was unsuitable for complete analysis. The shorter scheduler-only retry reported no losses in the text check. Tracing substantially changes performance and must be evaluated separately from untraced tests.
+Copy the DAT file to the VM over SSH, replacing PI_IP with the actual address:
 
-Worst traced event: sequence 169411, latency 521.556 us. Handler stopped running at 9774.696040, was awakened by Reporter at 9774.696516 and resumed at 9774.696517. The 477 us execution gap coincided with Reporter running at inherited priority and being repeatedly preempted by Generator. Together with the source code, this supports a shared-statistics mutex dependency. Since reaction is recorded before the mutex lock, blocking can delay subsequent queued events. The trace does not directly identify the mutex address or establish the untraced throughput bottleneck.
+```bash
+scp rasp@PI_IP:~/realtime-event-handler/measurements/traces/load-testing/reproduction-baseline.dat .
+kernelshark reproduction-baseline.dat
+```
 
-## 11. DR004 — Reporter CPU affinity optimization
+For the earlier GPIO trace comparison (if raw traces are locally available):
 
-Move Reporter from CPU 1 to CPU 3, retaining Generator on CPU 1 and Detection/Handler on CPU 0. Priorities and synchronization remain unchanged. CPU 2 has no assigned worker in this experiment; unassigned CPUs are not necessarily idle or isolated.
+```bash
+sudo python3 analyze_trace.py \
+  measurements/traces/pi5-gpio-fifo-trace.dat \
+  measurements/traces/pi5-gpio-optimized-trace.dat
+```
+
+### Observed worst case at 250,000 events/s
+
+The initial broad trace lost 4,852,074 kernel trace records on CPU 1. The scheduler-only retry had no lost/missed matches in the report check, but still affected timing.
+
+Event 169411 in the two-second baseline trace recorded 521.556 µs reaction latency.
+
+| Timestamp (s) | Observation |
+|---|---|
+| 9774.696034 | Reporter observed with inherited internal priority 39; Generator scheduled |
+| 9774.696040 | Handler enters sleeping state on CPU 0 |
+| 9774.696042–9774.696508 | Detection and idle repeatedly alternate |
+| 9774.696516 | Reporter wakes Handler |
+| 9774.696517 | Handler resumes; Reporter observed back at normal priority 89 |
+
+The Handler execution gap was approximately 477 µs. Reporter shares the statistics mutex with Handler and can be preempted by the higher-priority Generator despite priority inheritance. The priority boost and wakeup pattern strongly support this mutex-related blocking explanation. The Handler records its reaction timestamp before locking the statistics mutex, so such blocking can delay subsequent queued events. The trace does not identify the exact lock address or prove the cause of the original untraced throughput failure. IRQ and timer details were not captured in the scheduler-only retry.
+
+## 12. DR004 — Reporter CPU affinity optimization
+
+The Reporter was moved from CPU 1 to CPU 3 without changing other worker affinities, priorities or synchronization.
 
 ### Traced comparison (2 seconds)
 
-| Metric | Baseline | Modified |
+| Metric | Baseline | Reporter CPU 3 |
 |---|---:|---:|
 | Recorded events | 343841 | 384343 |
-| Mean (us) | 5.509 | 5.347 |
-| Median (us) | 5.352 | 5.222 |
-| P95 (us) | 6.704 | 5.926 |
-| P99 (us) | 9.889 | 8.889 |
-| Maximum (us) | 521.556 | 57.740 |
+| Mean (µs) | 5.509 | 5.347 |
+| Median (µs) | 5.352 | 5.222 |
+| P95 (µs) | 6.704 | 5.926 |
+| P99 (µs) | 9.889 | 8.889 |
+| Min (µs) | 2.018 | 2.019 |
+| Max (µs) | 521.556 | 57.740 |
 
-Maximum observed latency decreased by **88.93%**. Reporter execution on CPU 3 was verified in the optimized trace; no Reporter priority-39 matches were found. This does not prove that mutex contention is eliminated.
+Maximum observed traced latency decreased by **88.93%**. The optimized trace verified Reporter execution on CPU 3. No Reporter priority-39 records were found in the selected search; this does not prove that all mutex contention was removed.
 
 ### Untraced comparison (60 seconds)
 
-| Metric | Baseline 1 | Baseline 2 | Modified |
+| Metric | Baseline 1 | Baseline 2 | Reporter CPU 3 |
 |---|---:|---:|---:|
-| Recorded events | 14485565 | 14686582 | 14586225 |
+| Generated and handled | 14485565 | 14686582 | 14586225 |
 | Actual events/s | 241426.083 | 244776.367 | 243103.750 |
 | Target achieved | 96.570% | 97.911% | 97.242% |
-| Mean (us) | 4.032 | 3.981 | 4.024 |
-| Median (us) | 3.888 | 3.945 | 3.981 |
-| P95 (us) | 4.760 | 4.166 | 4.204 |
-| P99 (us) | 6.371 | 4.296 | 4.352 |
-| Maximum (us) | 139.740 | 254.555 | 221.741 |
+| Mean (µs) | 4.032 | 3.981 | 4.024 |
+| Median (µs) | 3.888 | 3.945 | 3.981 |
+| P95 (µs) | 4.760 | 4.166 | 4.204 |
+| P99 (µs) | 6.371 | 4.296 | 4.352 |
+| Min (µs) | 1.537 | 1.612 | 1.666 |
+| Max (µs) | 139.740 | 254.555 | 221.741 |
 | Queue drops | 0 | 0 | 0 |
 | Unrecorded results | 0 | 0 | 0 |
+| Meets throughput criterion | No | No | No |
 
-The modification reduced the observed traced spike but did not consistently improve untraced latency or satisfy the 99% throughput criterion. It is conditionally adopted as a Pi-specific candidate, not a proven general improvement.
+The optimization addresses a trace-supported latency mechanism but did not solve the original throughput failure. Untraced latency improvement was inconclusive. DR004 remains a conditional experimental design change rather than a proven general improvement.
 
-## 12. Repository organization
+## 13. Repository structure and documentation
 
 ```text
 realtime-event-handler/
 ├── README.md
 ├── Makefile
+├── analyze_trace.py
+├── calculate_latency.py
 ├── include/
 │   ├── common.h
 │   └── gpio.h
@@ -259,55 +341,82 @@ realtime-event-handler/
 │   ├── queues.c
 │   ├── gpio.c
 │   └── output.c
-├── calculate_latency.py
-├── analyze_trace.py
+├── tools/
+│   └── analyze.py
 ├── decisions/
 │   ├── DR001-synchronization.md
 │   ├── DR002-scheduling.md
 │   ├── DR003-cpu-affinity-optimization.md
 │   └── DR004-reporter-affinity-optimization.md
 └── measurements/
-    ├── 04-pi5-load-testing.md
-    ├── 05-pi5-trace-analysis.md
-    ├── 06-pi5-optimization-evaluation.md
+    ├── 01-pi5-fifo-baseline.md
+    ├── 02-pi5-other-comparison.md
+    ├── 03-pi5-gpio-fifo-baseline.md
+    ├── 04-pi5-gpio-other-comparison.md
+    ├── 05-pi5-load-testing.md
+    ├── 06-pi5-trace-analysis.md
+    ├── 07-pi5-optimization-evaluation.md
     ├── data/
+    │   └── load-testing/
+    │       ├── baseline/
+    │       └── optimized/
     └── traces/
+        └── load-testing/
 ```
 
-Selected documentation and analysis paths are shown; earlier measurement sheets and raw data may also be present. Large CSV and trace files should be preserved separately or managed with appropriate large-file storage rather than committed blindly to GitHub.
+### Decision records
 
-## 13. Design records and measurement documentation
+- [DR001 — Synchronization](decisions/DR001-synchronization.md)
+- [DR002 — Scheduling](decisions/DR002-scheduling.md)
+- [DR003 — Handler CPU affinity](decisions/DR003-cpu-affinity-optimization.md)
+- [DR004 — Reporter CPU affinity](decisions/DR004-reporter-affinity-optimization.md)
 
-- [DR001: Synchronization](decisions/DR001-synchronization.md)
-- [DR002: Scheduling](decisions/DR002-scheduling.md)
-- [DR003: Handler CPU affinity](decisions/DR003-cpu-affinity-optimization.md)
-- [DR004: Reporter CPU affinity](decisions/DR004-reporter-affinity-optimization.md)
-- [Measurement 04: Progressive load testing](measurements/04-pi5-load-testing.md)
-- [Measurement 05: Kernel trace analysis](measurements/05-pi5-trace-analysis.md)
-- [Measurement 06: Optimization evaluation](measurements/06-pi5-optimization-evaluation.md)
+If DR004 still lacks its Markdown extension, rename it with `git mv decisions/DR004-reporter-affinity-optimization decisions/DR004-reporter-affinity-optimization.md` before publishing.
 
-## 14. Limitations and future work
+### Measurement sheets
 
-- Observed maximum latency is not a guaranteed worst-case bound.
-- VM host scheduling and hardware/OS interference remain uncontrolled.
-- Manual GPIO inputs are not a reproducible high-rate physical stimulus; electrical latency remains unmeasured.
-- Kernel GPIO event losses are not independently quantified by application queue-drop counters.
-- Tracing introduces overhead; short traced runs and longer untraced runs must not be directly equated.
-- Fixed-interval absolute sleeps may cause catch-up bursts. Investigate release lateness and Generator overhead independently.
-- Make Reporter CPU configurable and log it in the run configuration.
-- Repeat matched experiments, investigate mutex contention and validate the throughput limit.
-- Verify hypothesis commit history and add KernelShark screenshots to the final report.
+- [01 — Pi simulated FIFO baseline](measurements/01-pi5-fifo-baseline.md)
+- [02 — Pi simulated OTHER comparison](measurements/02-pi5-other-comparison.md)
+- [03 — Pi GPIO FIFO baseline](measurements/03-pi5-gpio-fifo-baseline.md)
+- [04 — Pi GPIO OTHER comparison](measurements/04-pi5-gpio-other-comparison.md)
+- [05 — Load testing](measurements/05-pi5-load-testing.md)
+- [06 — Trace analysis](measurements/06-pi5-trace-analysis.md)
+- [07 — Optimization evaluation](measurements/07-pi5-optimization-evaluation.md)
 
-## 15. Technical references
+## 14. Large experimental datasets
 
-- [Linux scheduling policies — sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)
+For a compact repository, retain source code, decisions, measurement sheets, original small Pi CSVs, load-test summaries, snapshots and the worst-case trace excerpt. Large raw CSVs and DAT traces can be supplied separately; their availability on GitHub depends on which files were successfully uploaded.
+
+Preserve all original data locally. To create a separate archive from the project directory:
+
+```bash
+zip -r -9 ../measurements.zip measurements/
+```
+
+Check the archive with `unzip -t ../measurements.zip`. Do not delete the original raw data. Compiled objects, executable and root-level temporary CSV outputs need not be versioned. Avoid staging the complete directory blindly.
+
+## 15. Limitations and future work
+
+- The measured maximum is not a guaranteed worst-case latency bound.
+- Manual GPIO stimuli are not comparable to controlled high-rate simulated events; button bounce and kernel GPIO losses are not independently quantified.
+- Reaction latency excludes scheduled-release lateness; absolute sleeps may cause catch-up bursts.
+- Trace overhead significantly changes system behavior.
+- Historical tests use different sample sizes and only limited repetitions.
+- Investigate Generator execution and release lateness to explain the remaining generation-rate bottleneck.
+- Make Reporter CPU configurable and log the selected affinity.
+- Repeat comparable tests and check the coursework's original load scenario and deadline.
+- Include the peer review, KernelShark screenshots and source verification in the final report.
+
+## 16. Technical reference entry points
+
+- [Linux scheduling policies](https://man7.org/linux/man-pages/man7/sched.7.html)
 - [POSIX mutex priority protocols](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutexattr_setprotocol.html)
 - [Linux real-time documentation](https://docs.kernel.org/core-api/real-time/index.html)
 - [libgpiod documentation](https://libgpiod.readthedocs.io/)
 - [KernelShark](https://kernelshark.org/)
 
-These are suggested technical reference entry points; source passages and versions should be checked when preparing the final report.
+These links are reference starting points, not a record of source passages verified for the final report.
 
-## 16. Conclusion
+## Conclusion
 
-The project demonstrates deferred event processing using POSIX threads, bounded queues, counting semaphores and priority-inheritance synchronization on PREEMPT_RT Linux. The Raspberry Pi supports physical GPIO events and high-rate simulated experiments. Progressive load testing identified a generation-rate limitation between the tested 200,000 and 250,000 events/s configurations. Kernel tracing exposed a mutex-related latency mechanism, and Reporter affinity modification reduced a traced latency spike without resolving the original throughput failure. Further controlled measurements are required to establish robust performance improvements.
+The project demonstrates deferred event processing on PREEMPT_RT Linux using POSIX threads, bounded queues and counting semaphores. The Raspberry Pi sustained a tested 200,000 simulated events/s, while the 250,000 events/s configuration repeatedly failed the chosen 99% throughput criterion without queue losses. Kernel trace analysis motivated separating Reporter from Generator, reducing a traced latency spike substantially. The untraced throughput limitation remains unresolved and requires further investigation.
