@@ -247,7 +247,6 @@ Save the matching CSV files before another run. Open the DAT file in KernelShark
 - [Trace analysis](measurements/06-pi5-trace-analysis.md)
 - [Optimization evaluation](measurements/07-pi5-optimization-evaluation.md)
 
-If DR004 has no Markdown extension in the repository, rename it to match the link above. Large raw CSVs and trace recordings may be kept in the separate measurement archive; the commands that analyze those files require them to be present locally.
 
 ## 9. Conclusion
 
