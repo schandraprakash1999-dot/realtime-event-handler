@@ -415,7 +415,6 @@ Check the archive with `unzip -t ../measurements.zip`. Do not delete the origina
 - [libgpiod documentation](https://libgpiod.readthedocs.io/)
 - [KernelShark](https://kernelshark.org/)
 
-These links are reference starting points, not a record of source passages verified for the final report.
 
 ## Conclusion
 
