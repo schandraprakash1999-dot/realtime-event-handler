@@ -59,6 +59,31 @@ The pipeline has four worker threads plus Main. A timestamped event travels thro
 
 Table 1. Task model, common to VM and Raspberry Pi.
 
+```mermaid
+flowchart TD
+    SIM["Simulated source: random or fixed interval"] --> G["Generator — priority 70, CPU 1"]
+    GPIO["GPIO17 falling edge: kernel timestamp"] --> G
+    G --> Q1["Generator SPSC queue"]
+    G -. "sem_post(generator_sem)" .-> D["Detection — priority 80, CPU 0"]
+    Q1 --> D
+    D --> Q2["Handler SPSC queue"]
+    D -. "sem_post(handler_sem)" .-> H["Handler — priority 60, CPU 0"]
+    Q2 --> H
+    H --> REACT["Reaction: toggle GPIO27 in GPIO mode"]
+    REACT --> TIME["Record reaction timestamp and result"]
+    TIME --> S["Shared statistics — priority-inheritance mutex"]
+    R["Reporter — priority 10, CPU 1; once per second"] --> S
+    S --> R
+    R --> SNAP["RAM snapshots"]
+    TIME --> RES["RAM event results"]
+    RES --> CSV["Main: CSV files after shutdown"]
+    SNAP --> CSV
+```
+
+**Figure 1. Baseline architecture and communication.** Solid arrows represent the data or processing path; dashed arrows represent semaphore notifications. CPU numbers and priorities are for the unoptimized FIFO configuration.
+
+The Generator publishes a complete event record before posting its semaphore. Detection wakes, reads the record and forwards it to the second queue; it does not depend on the Reporter or statistics mutex. Handler timestamps the reaction and then updates statistics. Reporter copies these statistics periodically, outside the main event-transfer path, but it shares the mutex with Handler. Therefore a delay in reporting can still indirectly delay later Handler reactions. Main writes the accumulated records and snapshots after the timed run rather than performing disk I/O for every event.
+
 In simulated mode the sensor value follows a 0.5 Hz sine wave with pseudorandom noise. Each Generator owns its xorshift state, seeded with 123456789 for controlled tests. Random delays are 1–10 ms; later load experiments use an absolute CLOCK_MONOTONIC release sequence. In GPIO mode, Generator waits for an edge for up to 100 ms; a timeout wakes it only to check termination. The digital event has value 1.0, not an analogue reading.
 
 ### 3.2 Scheduling model
@@ -128,19 +153,33 @@ The measured GPIO result is not electrical pin-to-pin delay. It begins at the ke
 
 ### Progressive load testing
 
-To find a reproducible limit, the simulated Generator was changed to fixed absolute-time releases. Each untraced baseline ran 60 s with FIFO, Generator/Reporter on CPU 1 and Detection/Handler on CPU 0. The target increased from 100 to 250,000 events/s. The full load sheet is in Appendix B.
+The simulated event rate was gradually increased from 100 to 250,000 events/s. Each baseline run lasted 60 seconds under SCHED_FIFO with the same CPU affinity. A run passed if it achieved at least 99% of its requested event rate, with zero application queue drops and zero unrecorded results.
 
 ![Requested event rate versus achieved rate and latency](load_curve.png)
 
-Figure 1. Requested load versus achieved rate (top) and latency (bottom). Crosses show the repeat at 250,000 events/s. The dashed line marks the 99% criterion.
+**Figure 2. Load curve.** The horizontal axis shows the requested event rate on a logarithmic scale.
 
-| **Target**     | **Interval** | **Actual rate** | **Achieved** | **Result** |
-|----------------|--------------|-----------------|--------------|------------|
-| 200,000        | 5 µs         | 200,000.017     | 100.000%     | PASS       |
-| 250,000        | 4 µs         | 241,426.083     | 96.570%      | FAIL       |
-| 250,000 repeat | 4 µs         | 244,776.367     | 97.911%      | FAIL       |
+- **Top graph — target achievement:** The system achieves approximately 100% of the requested rate up to 200,000 events/s. At 250,000 events/s, both runs fall below the dashed 99% acceptance line, reaching 96.570% and 97.911%.
+- **Bottom graph — reaction latency:** P99 generally decreases as the load increases, while maximum latency rises near the limit. At 250,000 events/s, maximum latency reaches 139.740 µs and 254.555 µs in the two runs. This indicates occasional long delays despite low typical latency.
+- The crosses indicate repeated measurements at 250,000 events/s.
 
-The highest passing tested point was 200,000 events/s. At 250,000 events/s the nominal shortfalls were 514,435 and 313,418 events over 60 s. All runs reported zero queue drops and zero unrecorded results; this is a generation-rate shortfall, not detected queue overflow. Typical latency decreased over much of the sweep, but maximum latency increased near the limit. The exact boundary and the cause of the generation-rate shortfall remain unproven.
+| Requested events/s | Interval | Actual events/s | Achievement | Outcome |
+|---:|---:|---:|---:|:---|
+| 200,000 | 5 µs | 200,000.017 | 100.000% | PASS |
+| 250,000 | 4 µs | 241,426.083 | 96.570% | FAIL |
+| 250,000 (repeat) | 4 µs | 244,776.367 | 97.911% | FAIL |
+
+```mermaid
+flowchart LR
+    T["Nominal target: 15,000,000 events"] --> G["Generated: 14,485,565"]
+    G --> Q["Application queues: zero drops"]
+    Q --> H["Handled: 14,485,565"]
+    T -. "514,435 event shortfall" .-> SHORT["Throughput failure"]
+```
+
+**Figure 3. Event accounting at the first failing load.** The failure is caused by a generation-rate shortfall, not recorded queue overflow. Its underlying cause remains unproven.
+
+The highest passing tested load was **200,000 events/s**, and the first failing tested load was **250,000 events/s**. The exact sustainable limit is not established. The full measurement table is available in Appendix B.
 
 ### Near-limit trace analysis
 
@@ -238,3 +277,4 @@ Appendices A–C are supplied in the companion appendix document: decision recor
 [^3]: Linux man-pages project, “[sem_overview(7)](https://www.man7.org/linux/man-pages/man7/sem_overview.7.html),” Description, accessed 16 December 2026.
 
 [^4]: libgpiod documentation, “[GPIO line definitions](https://libgpiod.readthedocs.io/en/master/core_line_defs.html),” edge, bias and clock enums, accessed 16 December 2026.
+
