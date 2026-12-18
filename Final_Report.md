@@ -302,10 +302,6 @@ First, instrument intended versus actual release timestamps and measure Generato
 
 Third, make Reporter affinity configurable rather than hardcoding CPU 3; test whether a statistics snapshot design that avoids a shared lock is preferable. Finally, use a repeatable physical stimulus and a logic analyzer to verify electrical GPIO response and edge losses independently. Scheduler-only tracing should be complemented by shorter IRQ-aware targeted capture if feasible.
 
-### 5.3 Peer review
-
-The attached peer project summary concerns Divya Mahadevappa’s two-channel data logger. Appendix C contains a review of its DR4 tick-rate choice, including an independently checked FreeRTOS source. Feedback received on this event-handler project has not been supplied as text; its specific claims, my response and any resulting changes must be added before submission. No response is attributed to the reviewer without that evidence.
-
 ### Conclusion
 
 The project demonstrates the value of combining clear task separation, measured performance and trace-led reasoning. It identifies an empirical load failure and implements a justified change, while retaining the distinction between an observed tail-latency improvement and a sustainable throughput improvement.
