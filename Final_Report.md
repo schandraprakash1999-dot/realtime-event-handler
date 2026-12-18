@@ -1,7 +1,7 @@
 # Real-Time Event Handling with Deferred Processing
 
-Final report — Real-Time Programming  
-Chandraprakash Sureshprasad Sharma | SRH University  
+Final report — Real-Time Programming
+Chandraprakash Sureshprasad Sharma | SRH University
 Matriculation number: 100008919 | December 2026
 
 ### Abstract
@@ -104,10 +104,12 @@ Detection and Generator outrank Handler; Reporter is less urgent. The VM has two
 
 | **Decision** | **Choice and reason**                                                                                                          | **Cost / trade-off**                                                   |
 |--------------|--------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------|
-| DR001        | Two SPSC queues, counting semaphores; priority-inheritance statistics mutex. Preserve records and avoid a detection-side lock. | Bounded capacity; shared-statistics mutex can still block.             |
-| DR002        | SCHED_FIFO with explicit priorities and affinity, with OTHER as comparison.                                                    | Privileged policy; starvation and kernel interference remain possible. |
-| DR003        | Move Handler from CPU 0 to CPU 2 for GPIO; allow Detection and Handler to run separately.                                      | Cross-core wakeups and cache traffic; manual-input comparison.         |
-| DR004        | Move Reporter from CPU 1 to CPU 3; avoid competition with Generator when Reporter owns the lock.                               | Pi-specific hardcoded CPU; untraced improvement not established.       |
+| [DR001](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR001-synchronization.md) | Two SPSC queues, counting semaphores; priority-inheritance statistics mutex. Preserve records and avoid a detection-side lock. | Bounded capacity; shared-statistics mutex can still block.             |
+| [DR002](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR002-scheduling.md) | SCHED_FIFO with explicit priorities and affinity, with OTHER as comparison.                                                    | Privileged policy; starvation and kernel interference remain possible. |
+| [DR003](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR003-cpu-affinity-optimization.md) | Move Handler from CPU 0 to CPU 2 for GPIO; allow Detection and Handler to run separately.                                      | Cross-core wakeups and cache traffic; manual-input comparison.         |
+| [DR004](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR004-reporter-affinity-optimization.md) | Move Reporter from CPU 1 to CPU 3; avoid competition with Generator when Reporter owns the lock.                               | Pi-specific hardcoded CPU; untraced improvement not established.       |
+
+The complete decision records are linked in the table above. See also the [decision-record directory](https://github.com/schandraprakash1999-dot/realtime-event-handler/tree/load-testing/decisions).
 
 ### 3.4 Measurement definitions
 
@@ -136,6 +138,14 @@ Table 3. Simulated baseline results; latency in µs. VM FIFO P99 is approximate.
 
 FIFO reduced the VM mean from 312.804 to 266.226 µs (14.9%) and the maximum from 3,383.063 to 1,539.184 µs (54.5%). On the Pi, mean latency fell from 8.788 to 6.846 µs (22.1%) and maximum from 78.130 to 34.075 µs (56.4%). These are observed single-run comparisons, not confidence intervals. The Pi’s much lower latency is consistent with the absence of a guest scheduling layer, although hardware, kernel and environment also differ.
 
+![Figure 2. Simulated workload: FIFO versus OTHER on the VM and Raspberry Pi.](figures/01_simulated_scheduling.png)
+
+**Figure 2. Simulated workload: FIFO versus OTHER on the VM and Raspberry Pi.**
+
+Lower bars represent faster reactions. Each panel has its own vertical scale because the VM latencies are much higher than the Pi latencies.
+
+**Measurement sheets:** [Pi FIFO baseline](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/01-pi5-fifo-baseline.md) · [Pi OTHER comparison](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/02-pi5-other-comparison.md).
+
 ### 4.2 Physical GPIO experiment
 
 | **Run**    | **Events** | **Mean** | **Median** | **P95** | **P99** | **Min** | **Max** |
@@ -151,17 +161,25 @@ FIFO reduced mean latency by 19.3% and P99 by 21.3%. However, its maximum was 64
 
 The measured GPIO result is not electrical pin-to-pin delay. It begins at the kernel event timestamp and ends after the output call returns. A synchronized logic-analyzer measurement of input and output edges would provide an independent validation; no verified matched electrical dataset is available for this report.
 
+![Figure 3. GPIO reaction latency under FIFO and OTHER.](figures/02_gpio_scheduling.png)
+
+**Figure 3. GPIO reaction latency under FIFO and OTHER.**
+
+FIFO has lower mean and percentile values, but its maximum is slightly higher. The input event counts differ because the button was pressed manually.
+
+**Measurement sheets:** [GPIO FIFO baseline](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/03-pi5-gpio-fifo-baseline.md) · [GPIO OTHER comparison](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/04-pi5-gpio-other-comparison.md).
+
 ### Progressive load testing
 
 The simulated event rate was gradually increased from 100 to 250,000 events/s. Each baseline run lasted 60 seconds under SCHED_FIFO with the same CPU affinity. A run passed if it achieved at least 99% of its requested event rate, with zero application queue drops and zero unrecorded results.
 
-![Requested event rate versus achieved rate and latency](load_curve.png)
+![Requested event rate versus achieved rate and latency](figures/03_load_curve.png)
 
-**Figure 2. Load curve.** The horizontal axis shows the requested event rate on a logarithmic scale.
+**Figure 4. Load curve.** The horizontal axis shows the requested event rate on a logarithmic scale. The lower graph also uses a logarithmic latency scale.
 
 - **Top graph — target achievement:** The system achieves approximately 100% of the requested rate up to 200,000 events/s. At 250,000 events/s, both runs fall below the dashed 99% acceptance line, reaching 96.570% and 97.911%.
 - **Bottom graph — reaction latency:** P99 generally decreases as the load increases, while maximum latency rises near the limit. At 250,000 events/s, maximum latency reaches 139.740 µs and 254.555 µs in the two runs. This indicates occasional long delays despite low typical latency.
-- The crosses indicate repeated measurements at 250,000 events/s.
+- The crosses indicate repeated measurements at 250,000 events/s (target achievement, maximum latency and P99).
 
 | Requested events/s | Interval | Actual events/s | Achievement | Outcome |
 |---:|---:|---:|---:|:---|
@@ -177,9 +195,11 @@ flowchart LR
     T -. "514,435 event shortfall" .-> SHORT["Throughput failure"]
 ```
 
-**Figure 3. Event accounting at the first failing load.** The failure is caused by a generation-rate shortfall, not recorded queue overflow. Its underlying cause remains unproven.
+**Figure 5. Event accounting at the first failing load.** The failure is caused by a generation-rate shortfall, not recorded queue overflow. Its underlying cause remains unproven.
 
 The highest passing tested load was **200,000 events/s**, and the first failing tested load was **250,000 events/s**. The exact sustainable limit is not established. The full measurement table is available in Appendix B.
+
+**Measurement sheet:** [Progressive load testing](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/05-pi5-load-testing.md).
 
 ### Near-limit trace analysis
 
@@ -204,6 +224,14 @@ Handler was off CPU for about 477 µs, sleeping for about 476 µs and runnable f
 
 This likely delayed later queued events because Handler timestamps the reaction before updating statistics. It does not prove that the entire gap belongs to event 169411’s own lock acquisition. The scheduler-only retry omits IRQ/timer events, so the exact interrupt contribution cannot be reconstructed. Traced recorded rate (171,920.5/s) is far below the untraced rate; the differing run durations and trace overhead prevent a direct quantitative comparison.
 
+![Figure 6. Condensed scheduler timeline around the worst observed reaction.](figures/05_trace_timeline.png)
+
+**Figure 6. Condensed scheduler timeline around the worst observed reaction.**
+
+The red duration shows that Handler is sleeping for approximately 476 µs; after being made runnable, it takes approximately 1 µs to resume. The diagram summarizes the recorded scheduling events, not direct observations of individual mutex operations.
+
+**Measurement sheet:** [Kernel trace analysis](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/06-pi5-trace-analysis.md).
+
 ### Trace-based improvement
 
 ### 4.3 DR003 — separating Handler and Detection
@@ -214,6 +242,14 @@ This likely delayed later queued events because Handler timestamps the reaction 
 | GPIO CPU2 | 432        | 19.757   | 19.074     | 28.283  | 42.598  | 9.833   | 46.537  |
 
 Moving Handler from CPU 0 to CPU 2 reduced the observed mean GPIO latency by 12.46%. Matched wakeup-to-execution delay decreased from 3.929 to 2.183 µs on average (14 versus 262 samples). The two manual-input runs had different event counts and cannot establish a controlled causal effect.
+
+![Figure 7. DR003: GPIO reaction latency and Handler wake-up-to-execution delay.](figures/04_handler_affinity.png)
+
+**Figure 7. DR003: GPIO reaction latency and Handler wake-up-to-execution delay.**
+
+Both panels show lower observed latency with Handler on CPU 2. Wake-up-to-execution delay is only one part of total reaction latency; the event counts differ between runs.
+
+**Decision:** [DR003 — Handler CPU affinity](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR003-cpu-affinity-optimization.md).
 
 ### 4.4 DR004 — separating Reporter and Generator
 
@@ -244,6 +280,14 @@ Table 7. Untraced 60-second tests at 250,000 requested events/s; latency in µs.
 
 All three untraced runs recorded zero queue drops and zero unrecorded results. The optimized maximum (221.741 µs) falls between the baseline maxima; P99 likewise lies between baseline values. Thus, the traced improvement is meaningful evidence for the blocking hypothesis, while the throughput failure remains unresolved.
 
+![Figure 8. DR004: traced maximum latency, untraced maximum latency and target-rate achievement.](figures/06_reporter_affinity.png)
+
+**Figure 8. DR004: traced maximum latency, untraced maximum latency and target-rate achievement.**
+
+The left panel shows the large reduction during tracing. The middle panel shows why the ordinary runs are inconclusive: the optimized maximum lies between the two baselines. All three ordinary runs remain below the 99% target-rate threshold (right panel).
+
+**Decision and measurement:** [DR004 — Reporter CPU affinity](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR004-reporter-affinity-optimization.md) · [Optimization evaluation](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/07-pi5-optimization-evaluation.md).
+
 ## 5 Discussion and conclusion
 
 ### 5.1 What the evidence supports
@@ -268,6 +312,29 @@ The project demonstrates the value of combining clear task separation, measured 
 
 Appendices A–C are supplied in the companion appendix document: decision records, measurement sheets and the outgoing peer review.
 
+## Appendix — decision records and measurement sheets
+
+The detailed documents below are available in the project's `load-testing` branch. The links open the corresponding files on GitHub (subject to repository permissions and the files being present on that branch).
+
+### Appendix A — Decision records
+
+- [DR001 — Synchronization](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR001-synchronization.md)
+- [DR002 — Scheduling](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR002-scheduling.md)
+- [DR003 — Handler CPU affinity](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR003-cpu-affinity-optimization.md)
+- [DR004 — Reporter CPU affinity](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/decisions/DR004-reporter-affinity-optimization.md)
+
+### Appendix B — Measurement sheets
+
+- [01 — Pi simulated FIFO baseline](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/01-pi5-fifo-baseline.md)
+- [02 — Pi simulated OTHER comparison](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/02-pi5-other-comparison.md)
+- [03 — Pi GPIO FIFO baseline](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/03-pi5-gpio-fifo-baseline.md)
+- [04 — Pi GPIO OTHER comparison](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/04-pi5-gpio-other-comparison.md)
+- [05 — Progressive load testing](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/05-pi5-load-testing.md)
+- [06 — Kernel trace analysis](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/06-pi5-trace-analysis.md)
+- [07 — Reporter optimization evaluation](https://github.com/schandraprakash1999-dot/realtime-event-handler/blob/load-testing/measurements/07-pi5-optimization-evaluation.md)
+
+Additional evidence: [measurement data](https://github.com/schandraprakash1999-dot/realtime-event-handler/tree/load-testing/measurements/data) and [trace directory](https://github.com/schandraprakash1999-dot/realtime-event-handler/tree/load-testing/measurements/traces). Large raw files may be stored separately.
+
 ## References
 
 [^1]: Sebastian Andrzej Siewior, “[Theory of operation](https://docs.kernel.org/6.18/core-api/real-time/theory.html),” Linux Kernel 6.18 documentation, Preface and Priority inheritance, accessed 16 December 2026.
@@ -277,4 +344,3 @@ Appendices A–C are supplied in the companion appendix document: decision recor
 [^3]: Linux man-pages project, “[sem_overview(7)](https://www.man7.org/linux/man-pages/man7/sem_overview.7.html),” Description, accessed 16 December 2026.
 
 [^4]: libgpiod documentation, “[GPIO line definitions](https://libgpiod.readthedocs.io/en/master/core_line_defs.html),” edge, bias and clock enums, accessed 16 December 2026.
-
