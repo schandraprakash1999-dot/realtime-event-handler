@@ -63,6 +63,28 @@ pkg-config --modversion libgpiod
 gpiodetect
 ```
 
+### Clone the repository
+
+Clone the `load-testing` branch containing the Part 3 experiments and optimization code:
+
+```bash
+git clone -b load-testing --single-branch https://github.com/schandraprakash1999-dot/realtime-event-handler.git
+cd realtime-event-handler
+git branch --show-current
+```
+
+Alternatively, to clone all branches:
+
+```bash
+git clone https://github.com/schandraprakash1999-dot/realtime-event-handler.git
+cd realtime-event-handler
+git switch load-testing
+```
+
+If you already have the repository, use `git fetch origin` and `git switch load-testing` from the project directory instead of cloning again.
+
+### Compile the application
+
 From the project directory:
 
 ```bash
@@ -227,7 +249,7 @@ Experimental acceptance criteria: zero queue overflow and at least 99% target-ra
 
 All runs had zero reported queue drops and zero unrecorded results.
 
-**Highest passing tested rate:** 200,000 events/s.  
+**Highest passing tested rate:** 200,000 events/s.
 **First reproducible failing tested rate:** 250,000 events/s (96.570% and 97.911% achieved).
 
 The failure was a generation-rate shortfall, not a queue overflow. The exact boundary and the underlying throughput bottleneck are not established.
@@ -383,19 +405,8 @@ If DR004 still lacks its Markdown extension, rename it with `git mv decisions/DR
 - [06 — Trace analysis](measurements/06-pi5-trace-analysis.md)
 - [07 — Optimization evaluation](measurements/07-pi5-optimization-evaluation.md)
 
-## 14. Large experimental datasets
 
-For a compact repository, retain source code, decisions, measurement sheets, original small Pi CSVs, load-test summaries, snapshots and the worst-case trace excerpt. Large raw CSVs and DAT traces can be supplied separately; their availability on GitHub depends on which files were successfully uploaded.
-
-Preserve all original data locally. To create a separate archive from the project directory:
-
-```bash
-zip -r -9 ../measurements.zip measurements/
-```
-
-Check the archive with `unzip -t ../measurements.zip`. Do not delete the original raw data. Compiled objects, executable and root-level temporary CSV outputs need not be versioned. Avoid staging the complete directory blindly.
-
-## 15. Limitations and future work
+## 14. Limitations and future work
 
 - The measured maximum is not a guaranteed worst-case latency bound.
 - Manual GPIO stimuli are not comparable to controlled high-rate simulated events; button bounce and kernel GPIO losses are not independently quantified.
@@ -407,7 +418,7 @@ Check the archive with `unzip -t ../measurements.zip`. Do not delete the origina
 - Repeat comparable tests and check the coursework's original load scenario and deadline.
 - Include the peer review, KernelShark screenshots and source verification in the final report.
 
-## 16. Technical reference entry points
+## 15. Technical reference entry points
 
 - [Linux scheduling policies](https://man7.org/linux/man-pages/man7/sched.7.html)
 - [POSIX mutex priority protocols](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutexattr_setprotocol.html)
@@ -419,3 +430,4 @@ Check the archive with `unzip -t ../measurements.zip`. Do not delete the origina
 ## Conclusion
 
 The project demonstrates deferred event processing on PREEMPT_RT Linux using POSIX threads, bounded queues and counting semaphores. The Raspberry Pi sustained a tested 200,000 simulated events/s, while the 250,000 events/s configuration repeatedly failed the chosen 99% throughput criterion without queue losses. Kernel trace analysis motivated separating Reporter from Generator, reducing a traced latency spike substantially. The untraced throughput limitation remains unresolved and requires further investigation.
+
